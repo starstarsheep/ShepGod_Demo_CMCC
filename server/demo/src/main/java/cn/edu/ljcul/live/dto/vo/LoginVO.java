@@ -1,0 +1,11 @@
+package cn.edu.ljcul.live.dto.vo;
+
+import lombok.Data;
+
+@Data
+public class LoginVO {
+    private String token;
+    private String tokenType = "Bearer";
+    private Long expiresIn;
+    private UserVO user;
+}

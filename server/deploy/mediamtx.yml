@@ -1,0 +1,20 @@
+logLevel: info
+api: no
+metrics: no
+rtsp: no
+rtmp: yes
+rtmpAddress: :1935
+hls: yes
+hlsAddress: :8888
+hlsAllowOrigins: ['*']
+hlsVariant: fmp4
+hlsSegmentDuration: 2s
+webrtc: yes
+webrtcAddress: :8889
+webrtcAllowOrigins: ['*']
+webrtcLocalUDPAddress: :8189
+webrtcIPsFromInterfaces: yes
+# 部署时替换为服务器对外可达的 IP 或域名（203.0.113.10 仅为 RFC 5737 文档示例地址）
+# webrtcAdditionalHosts: [203.0.113.10]
+paths:
+  all_others:

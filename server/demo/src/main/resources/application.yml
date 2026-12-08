@@ -1,0 +1,160 @@
+# ============================================================
+# 生产配置说明：本文件不含任何默认口令/密钥/地址。
+# 启动前必须通过环境变量提供以下项，否则应用会快速失败：
+#   MYSQL_HOST / MYSQL_PORT / MYSQL_DB / MYSQL_USER / MYSQL_PASSWORD
+#   REDIS_HOST / REDIS_PORT / REDIS_PASSWORD（无密码时显式传空字符串）
+#   LIVE_JWT_SECRET（>= 32 字节随机串）
+#   HLS_PLAY_BASE
+#   ADMIN_INITIAL_PASSWORD（首次启动、库中无 ADMIN 时必填，>= 12 位且含字母和数字）
+# 可选：浏览器摄像头开播（SRS WHIP）需额外提供
+#   SRS_WEBRTC_ENABLED / SRS_WHIP_BASE / SRS_WHEP_BASE / SRS_HOOK_TOKEN
+# 管理员不在 SQL 中预置；后端首次启动时按环境变量创建，不写入任何演示数据。
+# ============================================================
+server:
+  port: 8080
+  shutdown: graceful
+  forward-headers-strategy: framework
+  servlet:
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
+  tomcat:
+    threads:
+      max: 300
+    max-connections: 10000
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+
+spring:
+  application:
+    name: live-platform-server
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    # 生产建议：MYSQL_USE_SSL=true（并配置 MYSQL_REQUIRE_SSL / MYSQL_VERIFY_SERVER_CERT）
+    url: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DB}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=${MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL:true}&useSSL=${MYSQL_USE_SSL:false}&requireSSL=${MYSQL_REQUIRE_SSL:false}&verifyServerCertificate=${MYSQL_VERIFY_SERVER_CERT:false}&rewriteBatchedStatements=true
+    username: ${MYSQL_USER}
+    password: ${MYSQL_PASSWORD}
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 30000
+      keepalive-time: 60000
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT}
+      # 无密码时显式传空字符串：REDIS_PASSWORD=
+      password: ${REDIS_PASSWORD}
+      database: 0
+      timeout: 5s
+      lettuce:
+        pool:
+          max-active: 32
+          max-idle: 16
+          min-idle: 4
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  sql:
+    init:
+      mode: never
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 20MB
+  jackson:
+    time-zone: Asia/Shanghai
+    date-format: yyyy-MM-dd HH:mm:ss
+  mvc:
+    async:
+      request-timeout: 30000
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    cache-enabled: false
+    call-setters-on-nulls: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+      where-strategy: not_empty
+  mapper-locations: classpath*:/mapper/**/*.xml
+
+live:
+  # 跨域白名单：逗号分隔的完整 Origin，例如 https://live.example.com,https://admin.example.com
+  # 留空表示只允许同源访问（生产默认，HTTP 与 WebSocket 共用）
+  cors:
+    allowed-origins: ${LIVE_CORS_ALLOWED_ORIGINS:}
+  admin:
+    username: ${ADMIN_USERNAME:admin}
+    initial-password: ${ADMIN_INITIAL_PASSWORD:}
+  jwt:
+    # 必填：>= 32 字节随机串，缺失或过短则启动失败
+    secret: ${LIVE_JWT_SECRET}
+    expiration-ms: 86400000
+    header: Authorization
+    prefix: Bearer
+  danmaku:
+    pubsub-channel: live:pubsub:danmaku
+    heartbeat-timeout: 60
+    history-limit: 50
+    word-refresh-ms: 60000
+  # AI 弹幕审核：密钥仅通过环境变量注入；默认关闭，按房间灰度
+  ai:
+    enabled: ${AI_REVIEW_ENABLED:false}
+    base-url: ${AI_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+    api-key: ${AI_API_KEY:}
+    model: ${AI_MODEL:qwen3.8-flash}
+    timeout-ms: ${AI_TIMEOUT_MS:4000}
+    daily-limit: ${AI_DAILY_LIMIT:300}
+    rate-per-second: ${AI_RATE_PER_SECOND:5}
+    min-confidence: ${AI_MIN_CONFIDENCE:0.6}
+    cache-ttl-seconds: ${AI_CACHE_TTL_SECONDS:604800}
+  stream:
+    hls-play-base: ${HLS_PLAY_BASE}
+  # WebRTC（SRS WHIP/WHEP）：浏览器调摄像头推流需启用
+  # WHIP 地址示例 http://srs-host:1985/rtc/v1/whip/，WHEP 地址示例 http://srs-host:1985/rtc/v1/whep/
+  # hook-token 必须与 SRS http_hooks 回调 URL 上的 token 参数一致，否则拒绝推流
+  webrtc:
+    enabled: ${SRS_WEBRTC_ENABLED:false}
+    rtc-app: ${SRS_RTC_APP:live}
+    whip-base: ${SRS_WHIP_BASE:}
+    whep-base: ${SRS_WHEP_BASE:}
+    hook-token: ${SRS_HOOK_TOKEN:}
+    publish-grant-ttl-seconds: 3600
+
+springdoc:
+  # 生产默认关闭，需要时显式设置 SWAGGER_ENABLED=true（仅建议在非生产环境开启）
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:false}
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:false}
+    path: /swagger-ui.html
+    tags-sorter: alpha
+    operations-sorter: method
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: when_authorized
+      probes:
+        enabled: true
+
+logging:
+  level:
+    root: INFO
+    cn.edu.ljcul.live: ${APP_LOG_LEVEL:INFO}
+    org.springframework.web.socket: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
