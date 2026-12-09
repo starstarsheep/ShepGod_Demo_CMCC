@@ -17,6 +17,11 @@ public final class RedisKeys {
         return "live:danmaku:window:" + roomId;
     }
 
+    /** 弹幕窗口内的发送尝试数（含被拒），用于判断刷屏与过载 */
+    public static String danmakuAttemptWindow(long roomId) {
+        return "live:danmaku:window:" + roomId + ":attempts";
+    }
+
     public static String pace(long roomId, long userId) {
         return "live:danmaku:pace:" + roomId + ":" + userId;
     }

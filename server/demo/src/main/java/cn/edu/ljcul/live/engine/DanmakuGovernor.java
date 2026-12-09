@@ -5,7 +5,6 @@ import cn.edu.ljcul.live.dto.vo.DanmakuVO;
 import cn.edu.ljcul.live.entity.AuditLog;
 import cn.edu.ljcul.live.entity.Danmaku;
 import cn.edu.ljcul.live.entity.DanmakuConfig;
-import cn.edu.ljcul.live.mapper.AuditLogMapper;
 import cn.edu.ljcul.live.mapper.DanmakuDailyStatMapper;
 import cn.edu.ljcul.live.mapper.DanmakuMapper;
 import cn.edu.ljcul.live.service.ConfigService;
@@ -33,27 +32,33 @@ import java.util.UUID;
 public class DanmakuGovernor {
 
     /**
-     * 原子完成「清理过期成员 + 读取窗口计数 + 密度/过载判断 + 写入放行记录」，
-     * 避免并发下先查后写导致突破密度阈值。
+     * 原子完成「清理过期成员 + 统计尝试数与通过数 + 过载/密度判断 + 写入放行记录」。
+     * 过载按“窗口内发送尝试数（含被拒）”判断，密度按“窗口内已通过数”判断，
+     * 两者分开计数，避免过载阈值因密度拒绝而永远无法达到。
      */
     private static final String WINDOW_LUA = """
-            local key = KEYS[1]
+            local acceptKey = KEYS[1]
+            local attemptKey = KEYS[2]
             local now = tonumber(ARGV[1])
             local windowStart = tonumber(ARGV[2])
             local densityLimit = tonumber(ARGV[3])
             local overloadThreshold = tonumber(ARGV[4])
             local member = ARGV[5]
             local ttlMs = tonumber(ARGV[6])
-            redis.call('ZREMRANGEBYSCORE', key, 0, windowStart)
-            local count = redis.call('ZCARD', key)
-            if count >= overloadThreshold then
-                return {0, count, 2}
+            redis.call('ZREMRANGEBYSCORE', acceptKey, 0, windowStart)
+            redis.call('ZREMRANGEBYSCORE', attemptKey, 0, windowStart)
+            local attempts = redis.call('ZCARD', attemptKey)
+            if attempts >= overloadThreshold then
+                return {0, attempts, 2}
             end
+            redis.call('ZADD', attemptKey, now, member)
+            redis.call('PEXPIRE', attemptKey, ttlMs)
+            local count = redis.call('ZCARD', acceptKey)
             if count >= densityLimit then
                 return {0, count, 1}
             end
-            redis.call('ZADD', key, now, member)
-            redis.call('PEXPIRE', key, ttlMs)
+            redis.call('ZADD', acceptKey, now, member)
+            redis.call('PEXPIRE', acceptKey, ttlMs)
             return {1, count + 1, 0}
             """;
 
@@ -90,7 +95,7 @@ public class DanmakuGovernor {
     private final AiModerator aiModerator;
     private final DanmakuMapper danmakuMapper;
     private final DanmakuDailyStatMapper dailyStatMapper;
-    private final AuditLogMapper auditLogMapper;
+    private final AuditLogWriter auditLogWriter;
     private final DanmakuBroadcaster broadcaster;
     private final StringRedisTemplate redisTemplate;
 
@@ -225,7 +230,8 @@ public class DanmakuGovernor {
         long windowTtlMs = (windowSeconds + 60L) * 1000L;
 
         @SuppressWarnings("unchecked")
-        List<Long> windowResult = redisTemplate.execute(WINDOW_SCRIPT, List.of(windowKey),
+        List<Long> windowResult = redisTemplate.execute(WINDOW_SCRIPT,
+                List.of(windowKey, RedisKeys.danmakuAttemptWindow(roomId)),
                 String.valueOf(now),
                 String.valueOf(windowStart),
                 String.valueOf(densityLimit),
@@ -245,7 +251,7 @@ public class DanmakuGovernor {
             overload.put("message", "弹幕过于密集，系统已进入过载保护");
             notifyOverloadOnce(roomId, overload);
             writeLog(roomId, userId, null, "OVERLOAD_DROP", "overloadThreshold=" + overloadThreshold,
-                    "窗口到达数 " + windowCount + " 超过过载阈值", raw);
+                    "窗口尝试数 " + windowCount + " 超过过载阈值", raw);
             return Decision.reject("OVERLOAD_DROP", "overloadThreshold", String.valueOf(overloadThreshold),
                     "当前弹幕过于密集，请稍后再试", 1000);
         }
@@ -333,7 +339,7 @@ public class DanmakuGovernor {
             // 审计日志不再保存弹幕原文，只记录动作、规则与原因，避免内容长期留存
             logEntity.setContent(null);
             logEntity.setCreatedAt(TimeUtil.now());
-            auditLogMapper.insert(logEntity);
+            auditLogWriter.write(logEntity);
         } catch (Exception e) {
             log.warn("治理日志写入失败：{}", e.getMessage());
         }

@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Semaphore;
 
 /**
  * 云端小模型审核：只负责语义层判断，失败/超时一律降级回规则审核。
@@ -49,6 +50,14 @@ public class AiModerator {
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(2))
             .build();
+
+    /**
+     * 同时在途的模型调用上限。超时最长 4 秒，若不设上限，突发流量会占满业务线程。
+     * 拿不到许可时直接降级为规则审核，保证业务不被模型拖住。
+     */
+    private static final int MAX_INFLIGHT = 8;
+
+    private final Semaphore inflight = new Semaphore(MAX_INFLIGHT);
 
     private volatile int consecutiveFailures = 0;
     private volatile long circuitOpenUntil = 0L;
@@ -83,8 +92,9 @@ public class AiModerator {
             if (cached != null) {
                 Map<String, Object> map = objectMapper.readValue(cached, Map.class);
                 incr("cache");
+                // 命中缓存仍是一份有效裁决：skipped=false，仅 cached=true
                 return new Result(str(map.get("decision")), num(map.get("confidence")),
-                        str(map.get("reason")) == null ? "" : str(map.get("reason")), true, true, 0);
+                        str(map.get("reason")) == null ? "" : str(map.get("reason")), false, true, 0);
             }
         } catch (Exception e) {
             log.debug("AI 审核缓存读取失败：{}", e.getMessage());
@@ -111,6 +121,10 @@ public class AiModerator {
             log.warn("AI 审核限额检查失败，本次继续调用：{}", e.getMessage());
         }
 
+        if (!inflight.tryAcquire()) {
+            incr("skipped");
+            return new Result("skipped", 0, "并发已满", true, false, 0);
+        }
         long start = System.currentTimeMillis();
         try {
             String body = buildBody(text);
@@ -149,6 +163,8 @@ public class AiModerator {
             incr("error");
             log.warn("AI 审核调用失败 room={}：{}", roomId, e.getMessage());
             return new Result("skipped", 0, "调用失败", true, false, 0);
+        } finally {
+            inflight.release();
         }
     }
 

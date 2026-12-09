@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS `danmaku_config` (
     `density_limit`           INT             NOT NULL DEFAULT 60 COMMENT '窗口内允许通过的最大弹幕数',
     `window_seconds`          INT             NOT NULL DEFAULT 10 COMMENT '密度统计窗口（秒）',
     `pace_interval_ms`        INT             NOT NULL DEFAULT 800 COMMENT '同一用户最小发送间隔（毫秒）',
-    `overload_threshold`      INT             NOT NULL DEFAULT 90 COMMENT '过载阈值',
+    `overload_threshold`      INT             NOT NULL DEFAULT 90 COMMENT '窗口内发送尝试数上限（含被拒），达到后进入过载保护',
     `quality_threshold`       DECIMAL(5, 2)   NOT NULL DEFAULT 40.00 COMMENT '内容质量阈值（旧版单阈值，保留兼容）',
     `block_threshold`         DECIMAL(5, 2)   NOT NULL DEFAULT 20.00 COMMENT '拦截线：分数低于此线直接丢弃',
     `review_threshold`        DECIMAL(5, 2)   NOT NULL DEFAULT 45.00 COMMENT '复核线：低于此线转人工审核',
